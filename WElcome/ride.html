@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>RideGo Fare Calculator (Free Version)</title>
+
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+
+    <style>
+        /* YOUR CSS IS PERFECT - NO CHANGES NEEDED */
+        * {
+            box-sizing: border-box;
+            font-family: "Poppins", Arial, sans-serif;
+        }
+
+        body {
+            margin: 0;
+            padding: 0;
+            background: #f5f6fa;
+            display: flex;
+            justify-content: center;
+            align-items: flex-start;
+            min-height: 100vh;
+        }
+
+        .container {
+            background: #fff;
+            width: 90%;
+            max-width: 600px;
+            margin: 40px auto;
+            border-radius: 16px;
+            box-shadow: 0 5px 25px rgba(0, 0, 0, 0.1);
+            overflow: hidden;
+        }
+
+        header {
+            background-color: #f8c200;
+            color: #000;
+            text-align: center;
+            padding: 15px;
+            font-size: 22px;
+            font-weight: 600;
+            letter-spacing: 0.5px;
+        }
+
+        .controls {
+            padding: 20px;
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+        }
+
+        input {
+            padding: 12px;
+            border: 1px solid #ccc;
+            border-radius: 10px;
+            font-size: 15px;
+            outline: none;
+            transition: 0.2s;
+        }
+
+        input:focus {
+            border-color: #f8c200;
+            box-shadow: 0 0 3px #f8c200;
+        }
+
+        button {
+            background: #f8c200;
+            border: none;
+            padding: 12px;
+            border-radius: 10px;
+            font-size: 16px;
+            font-weight: bold;
+            cursor: pointer;
+            transition: 0.2s;
+        }
+
+        button:hover {
+            background: #ffd700;
+        }
+
+        #map {
+            height: 300px;
+            width: 100%;
+            border-top: 1px solid #eee;
+        }
+
+        .result {
+            text-align: center;
+            font-size: 18px;
+            font-weight: 500;
+            margin-top: 10px;
+            color: #333;
+        }
+
+        footer {
+            text-align: center;
+            padding: 10px 0;
+            font-size: 13px;
+            color: #666;
+            border-top: 1px solid #eee;
+            background: #fafafa;
+        }
+
+        @media (max-width: 600px) {
+            header {
+                font-size: 20px;
+            }
+
+            .controls {
+                padding: 15px;
+            }
+        }
+    </style>
+</head>
+
+<body>
+    <div class="container">
+        <header>RideGo Fare Calculator</header>
+
+        <div class="controls">
+            <input id="pickup" type="text" placeholder="Enter Current Location (e.g., Pune)" />
+            <input id="drop" type="text" placeholder="Enter Destination Location (e.g., Mumbai)" />
+            <button onclick="calculateFare()">Calculate Fare</button>
+            <div class="result" id="result"></div>
+            <button onclick="confirmRide()" id="confirmBtn" style="display:none;">
+                Confirm Ride
+            </button>
+        </div>
+
+        <div id="map"></div>
+
+        <footer>© 2025 RideGido Fare Estimator — Built by Team</footer>
+    </div>
+
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+    <script>
+        // Create the map and center it on India
+        const map = L.map('map').setView([20.5937, 78.9629], 5);
+
+        // Add the OpenStreetMap "tile layer" (the map image itself)
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+            attribution: '© OpenStreetMap contributors'
+        }).addTo(map);
+
+        // This function will turn a text address (like "Pune") into coordinates
+        async function geocodeAddress(address) {
+            try {
+                // We use the free Nominatim geocoder
+                const response = await fetch(`https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(address)}&format=json&limit=1`);
+                const data = await response.json();
+                if (data.length > 0) {
+                    // Return the coordinates [latitude, longitude]
+                    return [data[0].lat, data[0].lon];
+                } else {
+                    return null; // Address not found
+                }
+            } catch (error) {
+                console.error("Geocoding error:", error);
+                return null;
+            }
+        }
+
+        // This function gets the route and distance between two sets of coordinates
+        async function getRoute(coords1, coords2) {
+            try {
+                // Format coordinates for OSRM: longitude,latitude;longitude,latitude
+                const coordsString = `${coords1[1]},${coords1[0]};${coords2[1]},${coords2[0]}`;
+
+                // We use the free OSRM routing server
+                const response = await fetch(`https://router.project-osrm.org/route/v1/driving/${coordsString}?overview=false`);
+                const data = await response.json();
+
+                if (data.code === "Ok" && data.routes.length > 0) {
+                    // OSRM gives distance in meters, so we divide by 1000 for km
+                    const distanceInKm = data.routes[0].distance / 1000;
+                    return distanceInKm;
+                } else {
+                    return null; // Route not found
+                }
+            } catch (error) {
+                console.error("Routing error:", error);
+                return null;
+            }
+        }
+
+        // We make this function 'async' because it has to 'await' the API calls
+        async function calculateFare() {
+            const pickup = document.getElementById("pickup").value;
+            const drop = document.getElementById("drop").value;
+            const resultDiv = document.getElementById("result");
+
+            if (!pickup || !drop) {
+                alert("Please enter both locations!");
+                return;
+            }
+
+            resultDiv.innerHTML = "Calculating...";
+
+            // 1. Get coordinates for pickup location
+            const pickupCoords = await geocodeAddress(pickup);
+            if (!pickupCoords) {
+                resultDiv.innerHTML = `Could not find location: ${pickup}`;
+                return;
+            }
+
+            // 2. Get coordinates for drop location
+            const dropCoords = await geocodeAddress(drop);
+            if (!dropCoords) {
+                resultDiv.innerHTML = `Could not find location: ${drop}`;
+                return;
+            }
+
+            // 3. Get the route and distance
+            const distance = await getRoute(pickupCoords, dropCoords);
+            if (!distance) {
+                resultDiv.innerHTML = "Could not calculate a route for those locations.";
+                return;
+            }
+
+            // 4. Calculate the fare (₹3 per km)
+            const fare = distance * 3;
+
+            // 5. Display the result
+            resultDiv.innerHTML = `Distance: ${distance.toFixed(2)} km<br>Fare: ₹${fare.toFixed(2)}`;
+            document.getElementById("confirmBtn").style.display = "block";
+        }
+
+        // This function is perfect, no changes needed
+        function confirmRide() {
+            document.getElementById("result").innerHTML = "✅ Your ride is confirmed!";
+            document.getElementById("confirmBtn").style.display = "none";
+        }
+
+    </script>
+</body>
+
+</html>
